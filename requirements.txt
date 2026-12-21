@@ -1,0 +1,2 @@
+pyiceberg[sql-sqlite,pyarrow]>=0.9
+pytest>=8

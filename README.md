@@ -1,0 +1,80 @@
+# healthcare-data-labs
+
+[![CI](https://github.com/mjhanzaibmemon/healthcare-data-labs/actions/workflows/ci.yml/badge.svg)](https://github.com/mjhanzaibmemon/healthcare-data-labs/actions/workflows/ci.yml)
+
+Two small, runnable labs I built to get hands-on with the plumbing behind
+healthcare data pipelines: how hospital systems hand messages over (HL7 v2 over
+MLLP), and how analytics tables on S3 behave (Apache Iceberg). Synthetic test
+data only — no real patients anywhere.
+
+Each lab runs in under a minute and prints what happens at every step. The
+tests check the behaviour that matters in production, and CI runs both on
+every push.
+
+## 1. HL7 v2 over MLLP — `hl7_lab.py`
+
+An MLLP listener on a TCP socket and a "hospital" sender pushing real-shaped
+messages: `ADT^A04` (patient registered), `ORM^O01` (CT order), `ORU^R01`
+(radiology report).
+
+| What it does | Why it matters |
+|---|---|
+| Parses MSH / PID / OBR / OBX and stores each message | HL7 v2 is pipe-delimited segments, not JSON over HTTP |
+| ACKs every message: `MSA\|AA` on success, `MSA\|AE` on a broken one | An interface engine resends anything it doesn't see acknowledged |
+| Stores idempotently on MSH-10 (message control ID) | Resends are normal; without this a resend duplicates data |
+| Survives a malformed message on the same connection | One bad message must not take the feed down |
+| Raises an alert when a feed goes silent with no error at all | Silence is the failure nobody notices until a report is missing |
+
+The PostgreSQL version of the idempotent write is
+`INSERT ... ON CONFLICT (control_id) DO NOTHING`; in AWS the silence check
+becomes a CloudWatch alarm on "minutes since last message", per feed.
+
+## 2. Apache Iceberg — `iceberg_lab.py`
+
+An Iceberg table with a SQLite catalog, on a local folder or on real S3.
+
+| Step | What you see |
+|---|---|
+| Snapshots | 3 loads → 3 snapshots; a half-written load is never visible |
+| Metadata tree | metadata.json → manifest list → manifests → Parquet data files |
+| Time travel | Query the table as of the first snapshot (4 rows vs 11 now) |
+| Schema evolution | Add a column; no data file is rewritten |
+| Row-level delete | The row is gone now, but old snapshots still hold it → expire them (`VACUUM`) |
+| Small files | Frequent loads make many small files; compaction rewrites them (`OPTIMIZE`) |
+
+## Run it
+
+```bash
+pip install -r requirements.txt
+python hl7_lab.py
+python iceberg_lab.py
+pytest -v
+```
+
+### Iceberg on real S3 (from an EC2 instance)
+
+The lab passes no keys: on EC2 it uses the instance role through the standard
+AWS credential chain.
+
+1. Create an S3 bucket in the instance's region.
+2. Give the instance an IAM role allowed to `s3:ListBucket` on the bucket and
+   `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` on `bucket/iceberg/*`.
+3. Run:
+
+```bash
+python iceberg_lab.py --warehouse s3://YOUR-BUCKET/iceberg --region us-west-2
+```
+
+The table stays in the bucket afterwards, so you can open the `metadata/`
+and `data/` folders in the S3 console. In production the catalog would be
+the AWS Glue Data Catalog and Athena would run the SQL; the table format is
+the same.
+
+## Layout
+
+```
+hl7_lab.py            MLLP listener, ACKs, idempotent store, silence check
+iceberg_lab.py        Iceberg walkthrough; --warehouse s3://... for real S3
+tests/                pytest: the behaviour above, asserted
+.github/workflows/    CI: tests + both labs on Python 3.12 and 3.13
+```

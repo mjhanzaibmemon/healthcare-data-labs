@@ -1,0 +1,53 @@
+# Run on an AWS EC2 instance (t3.micro, us-west-2). Date: 2026-12-21 09:40 UTC
+$ python hl7_lab.py
+MLLP listener on 127.0.0.1:35247  (real ones usually use 2575 or a vendor port)
+
+→ hospital sends ADT^A04 — patient registered (demographics)
+   listener: ADT^A04  ctrl=MSG0001  stored  → ACK AA
+← ACK received: MSA|AA|MSG0001|
+
+→ hospital sends ORM^O01 — imaging order: CT chest
+   listener: ORM^O01  ctrl=MSG0002  stored  → ACK AA
+← ACK received: MSA|AA|MSG0002|
+
+→ hospital sends ORU^R01 — the radiology report (OBX-5 holds the text)
+   listener: ORU^R01  ctrl=MSG0003  stored  → ACK AA
+← ACK received: MSA|AA|MSG0003|
+
+→ hospital sends ORU^R01 AGAIN — the engine never saw our ACK, so it resends
+   listener: ORU^R01  ctrl=MSG0003  DUPLICATE — already stored, ignored  → ACK AA
+← ACK received: MSA|AA|MSG0003|
+
+→ hospital sends a broken message with no MSH header
+   listener: could not parse (no MSH segment) → ACK AE (sender knows, nothing crashed)
+← ACK received: MSA|AE|UNKNOWN|no MSH segment
+
+Stored rows: 3  (4 valid sends, 1 was a resend → 3 rows, no duplicate)
+   ('MSG0001', 'ADT^A04', 'TEST1001', '', '', '')
+   ('MSG0002', 'ORM^O01', 'TEST1001', 'ORD555', 'CT CHEST WITHOUT CONTRAST', '')
+   ('MSG0003', 'ORU^R01', 'TEST1001', 'ORD555', 'CT CHEST WITHOUT CONTRAST', 'No acute cardiopulmonary abnormality.')
+
+Feed is live:
+   staleness: NORTHSIDE last message 0.0s ago → ok
+
+…the hospital stops sending. No error, no disconnect — just silence (4s)…
+   staleness: NORTHSIDE last message 4.0s ago → ALERT — feed is silent
+
+What to remember: idempotent on MSH-10, ACK every message (AA / AE), and alert on silence —
+not only on errors. In production the alert is a CloudWatch alarm on 'minutes since last message' per feed.
+
+$ pytest -v
+tests/test_hl7.py::test_parse_reads_msh_pid_obr_obx PASSED               [  7%]
+tests/test_hl7.py::test_parse_rejects_message_without_msh PASSED         [ 15%]
+tests/test_hl7.py::test_every_valid_message_gets_ack_aa PASSED           [ 23%]
+tests/test_hl7.py::test_resend_is_acked_but_not_stored_twice PASSED      [ 30%]
+tests/test_hl7.py::test_broken_message_gets_ae_and_listener_survives PASSED [ 38%]
+tests/test_hl7.py::test_silent_feed_raises_alert_without_any_error PASSED [ 46%]
+tests/test_iceberg.py::test_each_load_is_one_snapshot PASSED             [ 53%]
+tests/test_iceberg.py::test_metadata_tree_has_manifests PASSED           [ 61%]
+tests/test_iceberg.py::test_time_travel_sees_the_first_load_only PASSED  [ 69%]
+tests/test_iceberg.py::test_adding_a_column_rewrites_no_data_file PASSED [ 76%]
+tests/test_iceberg.py::test_delete_removes_the_row_but_old_snapshot_still_has_it PASSED [ 84%]
+tests/test_iceberg.py::test_compaction_reduces_files_and_keeps_every_row PASSED [ 92%]
+tests/test_iceberg.py::test_rerun_starts_from_an_empty_table PASSED      [100%]
+============================== 13 passed in 3.77s ==============================

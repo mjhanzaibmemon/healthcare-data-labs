@@ -1,0 +1,95 @@
+# Run on an AWS EC2 instance (t3.micro, us-west-2), Ubuntu 26.04, Python 3.14.4
+# Credentials: EC2 instance role with a least-privilege S3 policy (no access keys).
+# Date: 2026-12-21 09:40 UTC
+$ python iceberg_lab.py --warehouse s3://iceberg-lab-2026/iceberg --region us-west-2
+warehouse: s3://iceberg-lab-2026/iceberg   catalog: /home/ubuntu/healthcare-data-labs/iceberg_catalog.db (SQLite; Glue in production)
+created table radiology.studies  at s3://iceberg-lab-2026/iceberg/radiology/studies
+   (Athena: CREATE TABLE ... TBLPROPERTIES ('table_type'='ICEBERG'))
+
+1) Three loads = three commits = three snapshots
+   appended 4 rows → snapshot 2815306853086661708  (rows now 4, data files 1)
+   appended 4 rows → snapshot 5922766057343051844  (rows now 8, data files 2)
+   appended 3 rows → snapshot 2747388222397470667  (rows now 11, data files 3)
+
+2) The metadata tree (this is what makes it a TABLE, not a folder of files)
+   current metadata  s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/00003-10fd82e9-381c-4620-8dd8-24f72acd1f9f.metadata.json   ← the catalog points HERE
+   older versions    3 metadata.json file(s) kept for history
+   manifest list     s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/snap-2747388222397470667-0-cabb9f0c-640e-495a-bca9-c412df705288.avro   (one per snapshot)
+   manifests         3 file(s), each listing data files + column stats
+
+3) Time travel — the table as of the FIRST snapshot
+   rows then: 4  vs  rows now: 11
+   Athena: SELECT * FROM studies FOR VERSION AS OF 2815306853086661708
+
+4) Schema evolution — add a column, no file is rewritten
+   columns: ['study_id', 'patient_hash', 'modality', 'tat_minutes', 'reported_at', 'priority']
+   old rows read 'priority' as null; columns are tracked by ID, so a rename can't misalign data
+
+5) Row-level delete — a report retracted / a patient's data must go
+   rows: 11 → 10
+   …but time travel to an older snapshot still finds it: 1 row(s).
+   So for a real deletion you must also EXPIRE old snapshots (Athena: VACUUM studies).
+
+6) Small files — every load adds files; queries open each one
+   data files now: 3  (a feed writing every 5 minutes makes ~288 a day)
+   after compaction: 1 data file(s), same 10 rows
+   Athena: OPTIMIZE studies REWRITE DATA USING BIN_PACK;  then VACUUM studies;
+   Athena cost = TB scanned → partition pruning + select only the columns you need.
+
+Snapshots in history: 6 — every step above is one you can roll back to.
+
+The table is still in s3://iceberg-lab-2026/iceberg — look at it in the S3 console.
+
+$ # what is in the bucket afterwards
+data/: 10 files
+   s3://iceberg-lab-2026/iceberg/radiology/studies/data/00000-0-07ed757c-d732-470b-beb4-fc26c4c69bf1.parquet
+   s3://iceberg-lab-2026/iceberg/radiology/studies/data/00000-0-09e78fd8-ba04-4079-a33f-68e68ffe9d57.parquet
+   s3://iceberg-lab-2026/iceberg/radiology/studies/data/00000-0-5944abd1-d3af-414f-a228-b3f9d25259d2.parquet
+   s3://iceberg-lab-2026/iceberg/radiology/studies/data/00000-0-59979f4f-1cb0-45ee-af9e-8582b1c67167.parquet
+   s3://iceberg-lab-2026/iceberg/radiology/studies/data/00000-0-6e090078-e2fc-4d2d-986e-bcacee1f6177.parquet
+   s3://iceberg-lab-2026/iceberg/radiology/studies/data/00000-0-997b70f4-5ca6-43d9-89e3-c1964163ed5f.parquet
+   s3://iceberg-lab-2026/iceberg/radiology/studies/data/00000-0-afd816e7-8225-48d9-9a74-e54fffd44283.parquet
+   s3://iceberg-lab-2026/iceberg/radiology/studies/data/00000-0-b0029436-6fdd-4faa-8fab-41add4ce3a7a.parquet
+   s3://iceberg-lab-2026/iceberg/radiology/studies/data/00000-0-cabb9f0c-640e-495a-bca9-c412df705288.parquet
+   s3://iceberg-lab-2026/iceberg/radiology/studies/data/00000-0-e7ef2881-4ee2-4f96-98ae-f7c203e92b35.parquet
+metadata/: 40 files
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/00000-4ffe1b67-a38b-4f3d-8ba8-a2a0fecc868c.metadata.json
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/00000-803b8911-9663-43f4-acb4-353e3fcbbe9a.metadata.json
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/00001-cc341be3-6782-46f0-9613-ff459dc8cd9e.metadata.json
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/00001-cf9ee4cd-1c29-4ee2-9bfe-824cc0336c75.metadata.json
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/00002-2dc9b51a-1205-4f30-8b1a-01baa4da30ea.metadata.json
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/00002-99ae5a16-c1ae-4022-a27b-4ad622b45ad2.metadata.json
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/00003-10fd82e9-381c-4620-8dd8-24f72acd1f9f.metadata.json
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/00003-814e6e62-d5b9-462b-a147-c7988a167cb0.metadata.json
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/00004-525da2dc-075f-4ff9-aee6-ff5c91648b56.metadata.json
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/00004-98f3c27c-662a-4e4d-8584-adaaac147f52.metadata.json
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/00005-934ac3e9-ab97-4f8f-850b-65ddbc66be52.metadata.json
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/00005-f7e09bf2-0e41-4f2f-a799-9b747113b142.metadata.json
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/00006-dc787073-8395-4fd9-8582-433e9774bff1.metadata.json
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/00006-f168b51a-6c79-4769-b5f3-5f49bf8cfc67.metadata.json
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/07ed757c-d732-470b-beb4-fc26c4c69bf1-m0.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/09e78fd8-ba04-4079-a33f-68e68ffe9d57-m0.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/18b37bc7-297b-42ae-b3c4-66aeeba2266c-m0.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/5944abd1-d3af-414f-a228-b3f9d25259d2-m0.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/5944abd1-d3af-414f-a228-b3f9d25259d2-m1.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/59979f4f-1cb0-45ee-af9e-8582b1c67167-m0.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/6e090078-e2fc-4d2d-986e-bcacee1f6177-m0.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/997b70f4-5ca6-43d9-89e3-c1964163ed5f-m0.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/997b70f4-5ca6-43d9-89e3-c1964163ed5f-m1.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/afd816e7-8225-48d9-9a74-e54fffd44283-m0.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/b0029436-6fdd-4faa-8fab-41add4ce3a7a-m0.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/cabb9f0c-640e-495a-bca9-c412df705288-m0.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/de77f4b3-a28d-4c9e-81ae-247bdeb18bb5-m0.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/e7ef2881-4ee2-4f96-98ae-f7c203e92b35-m0.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/snap-2003177920940762593-0-59979f4f-1cb0-45ee-af9e-8582b1c67167.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/snap-2491770582005322616-0-de77f4b3-a28d-4c9e-81ae-247bdeb18bb5.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/snap-2747388222397470667-0-cabb9f0c-640e-495a-bca9-c412df705288.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/snap-2815306853086661708-0-6e090078-e2fc-4d2d-986e-bcacee1f6177.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/snap-3083719426473060134-0-afd816e7-8225-48d9-9a74-e54fffd44283.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/snap-4261409914636298221-0-07ed757c-d732-470b-beb4-fc26c4c69bf1.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/snap-4465631154789994137-0-997b70f4-5ca6-43d9-89e3-c1964163ed5f.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/snap-5541783921299786378-0-18b37bc7-297b-42ae-b3c4-66aeeba2266c.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/snap-5922766057343051844-0-b0029436-6fdd-4faa-8fab-41add4ce3a7a.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/snap-6518963157101319147-0-5944abd1-d3af-414f-a228-b3f9d25259d2.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/snap-6670880464046008567-0-e7ef2881-4ee2-4f96-98ae-f7c203e92b35.avro
+   s3://iceberg-lab-2026/iceberg/radiology/studies/metadata/snap-6684783617813455156-0-09e78fd8-ba04-4079-a33f-68e68ffe9d57.avro

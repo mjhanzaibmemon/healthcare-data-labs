@@ -70,6 +70,18 @@ and `data/` folders in the S3 console. In production the catalog would be
 the AWS Glue Data Catalog and Athena would run the SQL; the table format is
 the same.
 
+## Evidence
+
+Raw output from real runs, committed as it came out:
+
+- [`evidence/iceberg-on-s3-from-ec2.txt`](evidence/iceberg-on-s3-from-ec2.txt) — the Iceberg lab
+  on an EC2 instance writing to S3 through an instance role, and the list of
+  data and metadata files left in the bucket. Note the data folder still holds
+  the pre-compaction files: until old snapshots are expired, S3 keeps (and
+  bills for) every file a snapshot can still reach.
+- [`evidence/hl7-on-ec2.txt`](evidence/hl7-on-ec2.txt) — the HL7 lab and the test suite on the
+  same instance.
+
 ## Layout
 
 ```

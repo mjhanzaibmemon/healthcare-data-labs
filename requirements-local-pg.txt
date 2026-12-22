@@ -1,0 +1,2 @@
+# Optional: a throwaway PostgreSQL for layers_lab.py when you have none running.
+pixeltable-pgserver>=0.5

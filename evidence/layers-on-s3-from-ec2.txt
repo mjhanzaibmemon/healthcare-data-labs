@@ -1,0 +1,26 @@
+Tue Dec 22 19:59:58 UTC 2026
+$ python layers_lab.py --warehouse s3://iceberg-lab-2026/iceberg/layers
+1) First load: 30 days of report messages from PostgreSQL
+   PostgreSQL 3255 -> bronze 3255 -> silver 2967 -> gold 120
+   left out of silver: 140 resends, 115 replaced by a correction, 33 bad dates (kept in lake.silver_rejects)
+   lake.bronze_reports       61.5 KB
+   lake.silver_reports       62.5 KB
+   lake.gold_turnaround       3.4 KB
+
+2) Run it again with nothing new: nothing is doubled
+   new rows 0, bronze still 3255, silver still 2967
+
+3) One more day arrives: only that day is copied
+   new rows 109, bronze 3364, silver 3066, gold 124
+
+4) Gold, the table a dashboard reads (last day)
+   2026-12-01  CT   45 studies  avg 103.1 min  max 226 min  corrected 2
+   2026-12-01  MR   13 studies  avg 105.7 min  max 216 min  corrected 1
+   2026-12-01  US   20 studies  avg 108.4 min  max 179 min  corrected 1
+   2026-12-01  XR   21 studies  avg 108.8 min  max 175 min  corrected 1
+
+Every source row is accounted for in each refresh; a mismatch stops the run.
+
+real	0m25.561s
+user	0m3.988s
+sys	0m0.699s

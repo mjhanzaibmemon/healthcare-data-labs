@@ -3,5 +3,6 @@ __pycache__/
 .venv/
 .pytest_cache/
 iceberg_catalog.db
+layers_catalog.db
 *.pem
 .env
